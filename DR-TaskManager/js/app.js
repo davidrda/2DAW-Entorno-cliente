@@ -1,14 +1,7 @@
-// Modo estricto: convierte errores silenciosos (p. ej. variables sin declarar) en errores reales
 'use strict';
 
-
-// Atajo para document.querySelector. Devuelve null si no encuentra nada.
-// El script se carga con defer, así que el DOM ya existe cuando se ejecuta.
 const $ = selector => document.querySelector(selector);
 
-// "Base de datos" en memoria: un array de objetos, uno por tarea.
-// const no impide modificar el contenido (push, etc.), solo reasignar la variable.
-// Si recargas la página, los cambios se pierden (no hay almacenamiento permanente).
 const tareas = [
 
     {
@@ -34,76 +27,72 @@ const tareas = [
 
 ];
 
-
-// Contador para dar un id único a cada tarea nueva (las 3 de arriba ya usan 1, 2 y 3).
-// Usa let porque su valor irá cambiando.
 let siguienteId = 4;
 
-// Texto que el usuario escribe en el buscador. Se guarda aquí para que
-// renderizar() sepa por qué filtrar.
 let busqueda = '';
 
-
-// Guardará un AbortController, que permite quitar de golpe todos los
-// listeners registrados con su misma señal (signal).
-// null = seguimiento del puntero desactivado.
 let seguimiento = null;
 
-
-// Los estados posibles = las columnas del tablero.
-// Cada valor coincide con el id de un elemento del HTML (#pendiente, #en-proceso...),
-// por eso renderizar() puede recorrerlos para encontrar cada columna.
 const estados = [
     'pendiente',
     'en-proceso',
     'completada'
 ];
 
-// Único punto por el que se muestran mensajes al usuario
 function avisar(texto) {
 
     $('#mensaje').textContent = texto;
 
 }
 
+function normalizarTexto(texto) {
 
-// Retrasa fn hasta que pasen ms milisegundos sin nuevas llamadas
-// (útil en búsquedas: solo se busca cuando el usuario deja de teclear).
+    return texto
+
+        .replace(/ñ/g, '\uE000')
+        .replace(/Ñ/g, '\uE001')
+
+        .normalize('NFD')
+
+        .replace(/[\u0300-\u036f]/g, '')
+
+        .replace(/\uE000/g, 'ñ')
+        .replace(/\uE001/g, 'ñ')
+
+        .toLocaleLowerCase('es')
+
+        .trim();
+
+}
+
+// Espera a que el usuario deje de hacer algo y ejecuta una sola vez
 function debounce(fn, ms) {
 
-    // Closure: la función devuelta sigue "viendo" esta variable aunque
-    // debounce ya haya terminado. Así recuerda el temporizador anterior
-    // entre una llamada y otra.
     let id;
 
-    // ...args recoge todos los argumentos (normalmente el event) en un array
     return (...args) => {
 
-        // Cancela el temporizador pendiente: solo cuenta la última llamada
         clearTimeout(id);
 
-        id = setTimeout(() => fn(...args), ms);
+        id = setTimeout(() => {
+
+            fn(...args);
+
+        }, ms);
 
     };
 
 }
 
-
-// Deja ejecutar fn como máximo una vez cada ms milisegundos.
-// Diferencia con debounce: debounce espera a que termine la actividad;
-// throttle ejecuta durante la actividad, pero espaciando las llamadas
-// (útil en eventos como resize o mousemove).
+// Deja pasar como mucho una ejecución cada X ms, ignorando el resto
 function throttle(fn, ms) {
 
-    // Instante de la última ejecución (0 = nunca)
     let ultimo = 0;
 
     return (...args) => {
 
-        // Milisegundos desde 1970 (época Unix)
         const ahora = Date.now();
 
-        // Solo ejecuta si ya pasó el intervalo; el resto de llamadas se ignoran
         if (ahora - ultimo >= ms) {
 
             ultimo = ahora;
@@ -116,116 +105,461 @@ function throttle(fn, ms) {
 
 }
 
-// Avisa de que la lista cambió mediante un evento personalizado.
-// Con bubbles: true el evento sube por el DOM, así que se puede escuchar
-// en #tablero o en cualquiera de sus ancestros (document incluido).
-// Los datos viajan en event.detail.
 function notificarCambio() {
 
     const total = tareas.length;
 
-    // filter() crea un array nuevo solo con las tareas que cumplen la condición
-    // (aquí: las que NO están completadas). El array original no cambia.
     const tareasNoCompletadas = tareas.filter(
-    t => t.estado !== 'completada'
+        tarea => tarea.estado !== 'completada'
     );
 
-    // dispatchEvent "lanza" el evento sobre #tablero, como si el usuario hubiera hecho clic.
-    // CustomEvent(nombre, opciones) crea un evento inventado por nosotros.
-    $('#tablero').dispatchEvent(new CustomEvent ( 'tareas:cambiadas', {
+    const evento = new CustomEvent('tareas:cambiadas', {
 
-        // Hace que el evento suba hacia los elementos padre (hasta document)
         bubbles: true,
 
-        // Datos extra que recibirá quien escuche el evento (en event.detail)
         detail: {
             total: total,
             noCompletadas: tareasNoCompletadas.length
         }
-    }))
+
+    });
+
+    $('#tablero').dispatchEvent(evento);
+
 }
 
-// Escucha en document: como el evento sube (bubbles), llega hasta aquí
-// aunque se lance desde #tablero. Por ahora solo muestra los datos en la consola.
 document.addEventListener('tareas:cambiadas', event => {
 
-    console.log('evento recibido: ', event.type);
-    console.log('detalles: ', event.detail);
-
+   $('#estadisticas').textContent =
+      `Total: ${event.detail.total} - ` +
+      `Sin completar:  ${event.detail.noCompletadas}`;
 
 });
 
-// Dibuja las tareas en pantalla. Se vuelve a llamar cada vez que algo cambia:
-// primero vacía las columnas y luego las rellena desde cero con el array tareas.
-function renderizar(){
+function renderizar() {
 
-    // replaceChildren() sin argumentos borra todo lo que hay dentro del elemento.
-    // Así evitamos que las tarjetas se dupliquen al renderizar de nuevo.
-    for (const estado of estados){
+    for (const estado of estados) {
+
         $('#' + estado).replaceChildren();
+
     }
 
-    // Valor elegido en el desplegable de prioridad ('todas', 'alta', 'media'...)
     const filtro = $('#filtro').value;
 
     for (const tarea of tareas) {
 
-        // Si hay un filtro activo y la prioridad no coincide, salta a la siguiente tarea.
-        // continue = "termina esta vuelta del bucle y pasa a la siguiente".
-        if ( filtro !== 'todas' && tarea.prioridad !== filtro) {
-            continue;
-        }
-
-        // Pasa título y búsqueda a minúsculas para no distinguir mayúsculas.
-        // includes() comprueba si el título contiene el texto buscado.
-        // Si NO lo contiene (!), la tarea se salta.
         if (
-            !tarea.titulo
-               .toLocaleLowerCase()
-               .includes(busqueda)
+            filtro !== 'todas' &&
+            tarea.prioridad !== filtro
         ) {
             continue;
         }
 
+        if (
+            !normalizarTexto(tarea.titulo)
+                .includes(busqueda)
+        ) {
+            continue;
+        }
 
-       // createElement crea el elemento en memoria; aún no se ve en la página
-       const tarjeta = document.createElement('article');
+        const tarjeta = document.createElement('article');
 
+        tarjeta.className = 'tarea';
 
+        tarjeta.dataset.id = tarea.id;
 
-       tarjeta.className= 'tarea';
-       // <article class="tarea"></article>
+        tarjeta.dataset.prioridad = tarea.prioridad;
 
-       // dataset guarda datos en atributos data-* del HTML.
-       // Sirven para saber luego qué tarea es esta tarjeta (p. ej. al hacer clic).
-       tarjeta.dataset.id = tarea.id;
-       tarjeta.dataset.prioridad = tarea.prioridad; 
-       // <article class="tarea" data-id="1" data-prioridad="media">
-       // <h4>Comprar mortadela</h4>
-       //</article>
+        const titulo = document.createElement('h4');
 
-       const titulo = document.createElement('h4');
-       //<h4>Comprar mortadela</h4>
-       // textContent inserta texto plano (no HTML): es seguro frente a inyección de código (XSS)
-       titulo.textContent = tarea.titulo;
+        titulo.textContent = tarea.titulo;
 
-       // append mete el h4 dentro del article
-       tarjeta.append(titulo);
-       // <article class="tarea" data-id="1" data-prioridad="media">
-       // <h4>Comprar mortadela</h4>
-       //</article>
+        tarjeta.append(titulo);
 
-       const detalle = document.createElement('small');
-       detalle.textContent = 'Prioridad: ' + tarea.prioridad;
+        const detalle = document.createElement('small');
 
-       // append admite varios elementos a la vez: el texto y un salto de línea (<br>)
-       tarjeta.append(detalle, document.createElement('br'));
+        detalle.textContent =
+            'Prioridad: ' + tarea.prioridad;
 
-     
+        tarjeta.append(
+            detalle,
+            document.createElement('br')
+        );
 
+        for (const [accion, texto] of [
 
+            ['anterior', '← Anterior'],
+            ['siguiente', 'Siguiente →'],
+            ['eliminar', 'Eliminar']
 
+        ]) {
+
+            const boton = document.createElement('button');
+
+            boton.type = 'button';
+
+            boton.dataset.accion = accion;
+
+            boton.textContent = texto;
+
+            const indice = estados.indexOf(tarea.estado);
+
+            boton.disabled = (
+
+                (accion === 'anterior' && indice === 0) ||
+
+                (
+                    accion === 'siguiente' &&
+                    indice === estados.length - 1
+                )
+
+            );
+
+            tarjeta.append(boton);
+
+        }
+
+        $('#' + tarea.estado).append(tarjeta);
 
     }
 
+    notificarCambio();
+
 }
+
+$('#formulario').addEventListener('submit', event => {
+
+    // Cancela el comportamiento por defecto que el navegador tiene para ese evento,
+    // para que hagas tu lo que quieras en su lugar
+    event.preventDefault();
+
+    const titulo = $('#titulo').value.trim();
+
+    // Si no hay título:
+    if (!titulo) {
+
+        avisar('Introduce un título válido');
+
+        $('#titulo').focus();
+
+        return;
+
+    }
+
+    // Si hay, se crea la tarea y se inserta en el array tareas
+    tareas.push({
+
+        id: siguienteId++,
+
+        titulo,
+
+        prioridad: $('#prioridad').value,
+
+        estado: 'pendiente'
+
+    });
+
+    // Después se borra el formulario, el contador se pone a 0, notifica, renderiza y resalta el título
+    $('#formulario').reset();
+
+    $('#contador').textContent = '0/80';
+
+    avisar('Tarea añadida correctamente');
+
+    renderizar();
+
+    $('#titulo').focus();
+
+});
+
+const buscarConRetraso = debounce(texto => {
+
+    busqueda = normalizarTexto(texto);
+
+    renderizar();
+
+}, 300);
+
+$('#buscar').addEventListener('input', event => {
+
+    const texto = event.target.value;
+
+    buscarConRetraso(texto);
+
+});
+
+$('#filtro').addEventListener('change', renderizar);
+
+$('#tablero').addEventListener('click', event => {
+
+    // Descartar clicks que no sean de un elemento
+    if (!(event.target instanceof Element)) {
+        return;
+    }
+
+    // ¿Hice clic en un botón de accióm, o en algo dentro de uno?
+    // Si sí -> botón es ese botón.   Si no -> null e ignora el clic
+    const boton = event.target.closest(
+        'button[data-accion]'
+    );
+
+    // Diferencia entre target y currentTarget:
+    // target: el elemento que recibió el click, es distinto siempre
+    // currentTarget: El elemento con el addEventListener (en este caso #tablero)
+    if (
+        !boton ||
+        !event.currentTarget.contains(boton) // comprueba que se haya pulsado un botón dentro del tablero
+    ) {
+        return;
+    }
+
+    const tarjeta = boton.closest('.tarea');
+
+    if (
+        !tarjeta ||
+        !event.currentTarget.contains(tarjeta) // comprueba que se haya pulsado una tarjeta dentro del tablero
+    ) {
+        return;
+    }
+
+    const id = Number(tarjeta.dataset.id);
+
+    const indice = tareas.findIndex(
+        tarea => tarea.id === id
+    );
+
+    if (indice < 0) {
+        return;
+    }
+
+    const accion = boton.dataset.accion;
+
+    if (accion === 'eliminar') {
+
+        tareas.splice(indice, 1);
+
+        avisar('Tarea eliminada correctamente');
+
+    }
+
+    else if (
+        accion === 'anterior' ||
+        accion === 'siguiente'
+    ) {
+
+        const actual = estados.indexOf(
+            tareas[indice].estado
+        );
+
+        const desplazamiento =
+            accion === 'siguiente' ? 1 : -1;
+
+        const nuevoIndice = actual + desplazamiento;
+
+        if (
+            nuevoIndice < 0 ||
+            nuevoIndice >= estados.length
+        ) {
+
+            return;
+
+        }
+
+        tareas[indice].estado = estados[nuevoIndice];
+
+        avisar('Acción realizada: ' + accion);
+
+    }
+
+    else {
+
+        return;
+
+    }
+
+    renderizar();
+
+});
+
+$('#tablero').addEventListener('dblclick', event => {
+
+    const titulo = event.target.closest('.tarea h4');
+
+    if(!titulo || !$('#tablero').contains(titulo)) {
+        return;
+    }
+
+    const tarea = tareas.find(
+        t => t.id === Number(titulo.closest('.tarea').dataset.id
+    )
+    );
+
+    if(!tarea){
+        return;
+    }
+
+    const nuevo = prompt('Nuevo título: ', tarea.titulo);
+
+    if (nuevo === null || !nuevo.trim()) {
+        return;
+    }
+
+    tarea.titulo = nuevo.trim().slice(0,80);
+
+    renderizar();
+
+    avisar('Título actualizado');
+
+});
+
+// Listener de teclado, que añade atajos de teclado
+document.addEventListener('keydown', event => {
+
+    if ( event.key === "Escape"  &&
+        document.activeElement.matches('input,select') // Si pulsas ESC y tienes el foco en un input o select
+     ) {
+        document.activeElement.blur(); // Quita el foco del elemento
+        return;
+     }
+
+     if (event.key === '/'){ // Si pulsas /, se focusea el buscar tarea
+        event.preventDefault();
+        $('#buscar').focus();
+     }
+
+    // Calcula si estas escribiendo en algún sitio (formulario o elemento editable)
+    // Sirve para que los atajos no interfieran con combinaciones de navegador
+    const editando =
+          event.target.matches('input,textarea,select') ||
+          event.target.isContentEditable;
+
+    if ( editando ||
+           event.altKey ||
+           event.ctrlKey ||
+           event.metaKey
+     )     {
+        return;
+     }
+
+});
+
+$('#titulo').addEventListener('input', event => {
+    $('#contador').textContent =
+        event.target.value.length + '/80';
+});
+
+$('#formulario').addEventListener('reset', () => {
+    $('#contador').textContent = '0/80';
+});
+
+$('#titulo').addEventListener('focus', () => {
+    avisar('Escribe un título y pulsa añadir');
+});
+
+// Cuando quitas foco al título:
+$('#titulo').addEventListener('blur', () => {
+
+    if (!$('#titulo').value.trim()){ // Si está vacío
+        avisar('No puedes dejar un título vacío');
+    } else { // Si tiene texto
+       avisar('');
+    }
+
+});
+
+function registrar(etiqueta){
+
+    return event => {
+
+        const li = document.createElement('li');
+
+        li.textContent = `${etiqueta} | ` +
+        `fase=${event.eventPhase} | ` +
+        `target=${event.target.id} | ` +
+        `currentTarget=${event.currentTarget.id}  `;
+
+        $('#registro').prepend(li);
+    };
+}
+
+for (const id of ['exterior', 'interior', 'objetivo']){
+    const elemento = $('#' + id);
+
+    elemento.addEventListener(
+        'click',
+        registrar(id + ' Captura'),
+        { capture: true }
+    );
+
+    elemento.addEventListener(
+        'click',
+        registrar(id + ' Burbujeo')
+
+    );
+
+}
+
+$('#limpiar-log').addEventListener('click', () => {
+    $('#registro').replaceChildren();
+});
+
+$('#activar').addEventListener('click', () => {
+
+    // Si está activo, sale para no encenderlo dos veces. Si está vacio, continúa (empieza en null)
+    if (seguimiento) {
+        return;
+    }
+
+    // Creas el mando para apagar
+    seguimiento = new AbortController();
+
+    document.addEventListener( 'pointermove',
+        throttle(event => {
+            $('#puntero').textContent = `Puntero: ${event.pointerType}` +
+            ` x: ${event.clientX}` +
+            ` y: ${event.clientY}`;
+        }, 200),
+        {
+            signal: seguimiento.signal,
+            passive: true
+        }
+    );
+
+    $('#activar').disabled = true;
+    $('#desactivar').disabled = false;
+
+});
+
+function desactivarSeguimiento() {
+
+    // Si está vacío (null), no hay nada que apagar, sale
+    // Hacer .abort sobre null, da error
+    if(!seguimiento){
+        return;
+    }
+
+    // Aquí se usa el AbortController, el listener de pointermove se elimina solo
+    seguimiento.abort();
+
+    // Vaciamos el mando
+    seguimiento = null;
+
+    $('#puntero').textContent = 'Seguimiento desactivado';
+
+    $('#activar').disabled = false;
+    $('#desactivar').disabled = true;
+
+}
+
+$('#desactivar').addEventListener(
+    'click',
+    desactivarSeguimiento
+);
+
+window.addEventListener( 'resize', throttle(() => {
+    $('#pantalla').textContent = 'Ancho de ventana: ' + window.innerWidth + 'px';
+}, 800));
+
+const mediaQuery = window.matchMedia('(max-width: 760px)');
+
+renderizar();
