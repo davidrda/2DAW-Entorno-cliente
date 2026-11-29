@@ -12,6 +12,7 @@ const btnEnviar = document.getElementById("enviar");
 const resumenErrores = document.getElementById("resumen-errores");
 const revision = document.getElementById("revision");
 const estado = document.getElementById("estado");
+form.elements.edad.checkValidity;
 
 let pasoActual = 1;
 
@@ -55,12 +56,57 @@ function mostrarPaso(numero) {
 
 // BLOQUE 2 · Validación de campos.
 function mensajeDe(campo) {
-  // TODO 3: consultar campo.validity y devolver mensajes comprensibles.
-  return '';
+  
+  const validez = campo.validity;
+
+  if (validez.valid){
+    return "";
+  }
+
+  if (validez.valueMissing){
+    return "Este campo es obligatorio"
+  }
+
+  if (validez.typeMismatch){
+    return "El formato no es válido"
+  }
+
+  if (validez.tooShort){
+    return `Introduce al menos ${campo.minLength} caracteres`;
+  }
+
+  if (validez.tooLong){
+    return `No superes ${campo.maxLength} caracteres`;
+  }
+
+  if (validez.patterMismatch){
+    return "Formato incorrecto";
+  }
+
+  return campo.validationMessage;
+
+
+  
 }
 function pintarError(campo) {
-  // TODO 4: mostrar el mensaje junto al campo, actualizar aria-invalid.
-  return true;
+  
+  const mensaje = mensajeDe(campo);
+
+  const elemError = document.getElementById(`${campo.name}-error`);
+
+  if (elemError){
+    elemError.textContent = mensaje;
+  }
+
+  if (mensaje !== ""){
+    campo.setAttribute("aria-invalid", "true");
+  } else {
+    campo.setAttribute("aria-invalid", "false");
+  }
+
+  return mensaje === "";
+
+
 }
 function validarPaso(numero) {
   // TODO 5: recorrer los controles del paso, comprobarlos todos y enfocar el primero inválido.
@@ -125,6 +171,26 @@ controles.forEach(function (campo){
     console.log("FOCUS: ", campo.name);
   });
 
+  campo.addEventListener("blur", function (){
+    console.log("BLUR: ", campo.name);
+
+    pintarError(campo);
+  });
+
+  campo.addEventListener("change", function (){
+    console.log("CHANGE: ", campo.name);
+  });
+
+  campo.addEventListener("input", function(){
+    const tieneError = campo.getAttribute("aria-invalid") === "true";
+
+    if (tieneError){
+      pintarError(campo);
+    }
+  })
 
 })
 
+//form.addEventListener("submit", (){
+
+//})
